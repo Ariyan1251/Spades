@@ -1,0 +1,64 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spades table</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;color:#f8f5ee;font:600 16px system-ui,sans-serif;background:#282426 repeating-conic-gradient(#2f2a2d 0 25%,#282426 0 50%) 0/44px 44px}
+button,input,select{font:inherit;border:0;border-radius:8px;padding:10px 14px}button{background:#f8f5ee;color:#222;cursor:pointer}button:disabled{opacity:.4;cursor:default}
+#join{max-width:320px;margin:12vh auto;padding:16px;display:grid;gap:12px}h1{margin:0;font-size:40px}
+#game{display:none;max-width:900px;margin:auto;padding:8px}
+#top{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+#table{display:grid;grid-template:"a t b" auto "l m r" 220px "c u d" auto/1fr 1.4fr 1fr;gap:8px;margin:10px 0;text-align:center;align-items:center}
+.p{padding:8px;border-radius:10px;font-size:14px}.t0{background:#aed0ff;color:#123e6b}.t1{background:#fbbab6;color:#7d1320}.on{outline:4px solid #ffc43d}
+#mid{grid-area:m;position:relative;height:100%}
+.card{display:inline-flex;flex-direction:column;justify-content:center;align-items:center;width:52px;height:76px;padding:0;border-radius:7px;background:#fff;color:#181818;font-size:20px;line-height:1.1;box-shadow:0 1px 4px #0008}
+.red{color:#c5162e}#mid .card{position:absolute;left:calc(50% - 26px);top:calc(50% - 38px)}
+#hand{display:flex;flex-wrap:wrap;justify-content:center;gap:4px}
+#act,#msg{text-align:center;margin:8px 0;min-height:24px}#act button{margin:3px;min-width:46px}
+</style>
+<form id="join"><h1>♠ Spades</h1>
+<input id="name" placeholder="Your name" required maxlength="14">
+<div id="opts" style="display:grid;gap:8px"><select id="target"><option value="500">Play to 500</option><option value="300">Play to 300</option></select>
+<label><input type="checkbox" id="pen"> 10 bags cost 100 points</label></div>
+<button id="go">Create table</button><div id="err"></div></form>
+<main id="game"><div id="top"><div id="info"></div><button id="invite">Copy invite link</button></div>
+<div id="table"></div><div id="msg"></div><div id="act"></div><div id="hand"></div></main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $=i=>document.getElementById(i),io_=io(),code=new URLSearchParams(location.search).get('room')||'';
+let token,joined=false,st;
+try{token=sessionStorage.t||(sessionStorage.t=Math.random().toString(36).slice(2));$('name').value=localStorage.n||''}catch{token=Math.random().toString(36).slice(2)}
+if(code){$('opts').style.display='none';$('go').textContent='Join table'}
+const join=()=>io_.emit('join',{name:$('name').value,code:st?st.code:code,token,target:+$('target').value,pen:$('pen').checked});
+$('join').onsubmit=e=>{e.preventDefault();try{localStorage.n=$('name').value}catch{}joined=true;join()};
+io_.on('connect',()=>{if(joined)join()});
+io_.on('err',m=>$('err').textContent=m);
+$('invite').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>$('invite').textContent='Link copied',()=>prompt('Copy this link',location.href));
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+function card(c,tag){const s=c[0],n=+c.slice(1),e=el(tag,'card'+('HD'.includes(s)?' red':''));
+  e.append(el('span','',({11:'J',12:'Q',13:'K',14:'A'})[n]||n),el('span','',({S:'♠',H:'♥',C:'♣',D:'♦'})[s]));return e}
+function button(t,f){const b=el('button','',t);b.onclick=f;return b}
+io_.on('state',d=>{
+  st=d;history.replaceState(0,'','?room='+d.code);
+  $('join').style.display='none';$('game').style.display='block';
+  const mine=d.you%2;
+  $('info').textContent=`Table ${d.code}. Us ${d.score[mine]} (bags ${d.bags[mine]}), them ${d.score[1-mine]} (bags ${d.bags[1-mine]}). Play to ${d.target}.`;
+  $('table').replaceChildren();
+  ['u','l','t','r'].forEach((area,i)=>{
+    const s=(d.you+i)%4,p=el('div',`p t${s%2}${d.turn===s?' on':''}`);p.style.gridArea=area;
+    const b=d.bids?.[s];
+    p.append(el('div','',(d.names[s]||'Empty')+(i===0?' (you)':'')+(d.names[s]&&!d.online[s]?' (offline)':'')+(d.dealer===s?' 🂠 dealer':'')),
+      el('div','',b==null?'–':`${d.tricks[s]} of ${b===0?'nil':b}`));
+    $('table').append(p);
+  });
+  const mid=el('div');mid.id='mid';
+  (d.trick||[]).forEach(t=>{const i=(t.s-d.you+4)%4,c=card(t.c,'div');c.style.transform=['translate(0,62px)','translate(-58px,0)','translate(0,-62px)','translate(58px,0)'][i];mid.append(c)});
+  $('table').append(mid);
+  $('msg').textContent=d.phase==='lobby'?'Waiting for 4 players. Send your friends the invite link.':
+    d.phase==='over'?`${d.winner===mine?'Your team wins!':'Your team lost.'} ${d.msg}`:
+    d.phase==='scored'?d.msg:d.turn===d.you?(d.phase==='bid'?'Your bid':'Your turn'):'';
+  const a=$('act');a.replaceChildren();
+  if(d.phase==='bid'&&d.turn===d.you)for(let n=0;n<14;n++)a.append(button(n||'Nil',()=>io_.emit('bid',n)));
+  if(d.tram)a.append(button('TRAM: the rest are mine',()=>io_.emit('tram')));
+  if(d.phase==='over')a.append(button('Play again',()=>io_.emit('rematch')));
+  $('hand').replaceChildren(...d.hand.map(c=>{const b=card(c,'button');b.disabled=d.phase==='play'&&!d.legal.includes(c);b.onclick=()=>io_.emit('play',c);return b}));
+});
+</script>
